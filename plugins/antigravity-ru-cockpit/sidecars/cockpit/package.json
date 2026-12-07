@@ -1,0 +1,6 @@
+{
+  "name": "cockpit",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "macOS side panel for Antigravity: context window, quotas, subagents radar, and auto-handoff"
+}

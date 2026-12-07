@@ -1,0 +1,1857 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Session Cockpit — Context, Quotas & Handoff</title>
+  <script src="/preload.js"></script>
+  <style>
+    :root {
+      --bg-primary: var(--background, #ffffff);
+      --bg-secondary: var(--card, #f8fafc);
+      --bg-tertiary: var(--muted, #f1f5f9);
+      --text-primary: var(--foreground, #0f172a);
+      --text-secondary: var(--secondary-foreground, #475569);
+      --text-tertiary: var(--muted-foreground, #64748b);
+      --border-primary: var(--card-border, var(--border, #cbd5e1));
+      --border-secondary: var(--border, #e2e8f0);
+      --accent-primary: var(--primary, #2563eb);
+      --accent-fg: #ffffff;
+      --sig-success: #16a34a;
+      --sig-warning: #d97706;
+      --sig-danger: #dc2626;
+      --sig-info: #2563eb;
+      --bg-success-soft: rgba(22, 163, 74, 0.12);
+      --bg-warning-soft: rgba(217, 119, 6, 0.12);
+      --bg-danger-soft: rgba(220, 38, 38, 0.12);
+      --bg-info-soft: rgba(37, 99, 235, 0.12);
+      --xray-rules: #64748b;
+      --xray-user: #2563eb;
+      --xray-model: #16a34a;
+      --xray-tools: #d97706;
+      --font-main: system-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+      --radius-card: 10px;
+      --radius-chip: 8px;
+    }
+
+    [data-theme='dark'],
+    .dark {
+      --bg-primary: var(--background, #0f172a);
+      --bg-secondary: var(--card, #1b2336);
+      --bg-tertiary: var(--muted, #243047);
+      --text-primary: var(--foreground, #f1f5f9);
+      --text-secondary: var(--secondary-foreground, #cbd5e1);
+      --text-tertiary: var(--muted-foreground, #94a3b8);
+      --border-primary: var(--card-border, var(--border, #334155));
+      --border-secondary: var(--border, #273449);
+      --sig-success: #22c55e;
+      --sig-warning: #f59e0b;
+      --sig-danger: #ef4444;
+      --sig-info: #38bdf8;
+      --bg-success-soft: rgba(34, 197, 94, 0.14);
+      --xray-rules: #94a3b8;
+      --xray-user: #38bdf8;
+      --xray-model: #22c55e;
+      --xray-tools: #f59e0b;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: var(--font-main);
+      font-size: 13px;
+      line-height: 1.4;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-primary) transparent;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cockpit-root {
+      container-type: inline-size;
+      container-name: cockpit;
+      width: 100%;
+      min-height: 100vh;
+      padding: 10px;
+    }
+
+    .cockpit-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+      max-width: 860px;
+      margin: 0 auto;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      color: var(--text-primary);
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-chip);
+      cursor: pointer;
+      transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      button:hover:not(:disabled) {
+        background: var(--bg-tertiary);
+      }
+      .btn-primary:hover:not(:disabled) {
+        opacity: 0.92;
+        background: var(--accent-primary);
+      }
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 2px;
+    }
+
+    .btn-subtle {
+      padding: 3px 8px;
+      font-weight: 500;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 12px;
+      font-weight: 600;
+      color: var(--accent-fg);
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+    }
+
+    .btn-full {
+      width: 100%;
+    }
+
+    .bento-card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-card);
+      padding: 11px 12px;
+      min-width: 0;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 9px;
+      min-width: 0;
+    }
+
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .card-meta {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+    }
+
+    .pct-pill {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-primary);
+      color: var(--text-primary);
+    }
+
+    .pct-pill.lvl-warn {
+      border-color: var(--sig-warning);
+      background: var(--bg-warning-soft);
+      color: var(--sig-warning);
+    }
+
+    .pct-pill.lvl-danger {
+      border-color: var(--sig-danger);
+      background: var(--bg-danger-soft);
+      color: var(--sig-danger);
+    }
+
+    .icon-svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .header-card {
+      padding: 9px 12px;
+    }
+
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .project-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .project-name {
+      font-size: 13px;
+      font-weight: 700;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-primary);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--sig-success);
+      flex-shrink: 0;
+    }
+
+    .live-pill.state-loading .status-dot {
+      background: var(--sig-info);
+    }
+
+    .live-pill.state-reconnect {
+      border-color: var(--sig-danger);
+      color: var(--sig-danger);
+      background: var(--bg-danger-soft);
+    }
+
+    .live-pill.state-reconnect .status-dot {
+      background: var(--sig-danger);
+    }
+
+    /* Banners */
+    .alert-banner {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius-card);
+      border: 1px solid var(--sig-warning);
+      background: var(--bg-warning-soft);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .alert-banner.banner-success {
+      border-color: var(--sig-success);
+      background: var(--bg-success-soft);
+    }
+
+    .banner-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .banner-title {
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .banner-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .cards-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    @container cockpit (min-width: 560px) {
+      .cards-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    /* Context Window 512k */
+    .ctx-main-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .ctx-ring-wrap {
+      position: relative;
+      width: 52px;
+      height: 52px;
+      flex-shrink: 0;
+    }
+
+    .ctx-ring-svg {
+      width: 52px;
+      height: 52px;
+      transform: rotate(-90deg);
+    }
+
+    .ctx-ring-bg {
+      fill: none;
+      stroke: var(--border-secondary);
+      stroke-width: 5;
+    }
+
+    .ctx-ring-fg {
+      fill: none;
+      stroke: var(--accent-primary);
+      stroke-width: 5;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.28s ease, stroke 0.2s ease;
+    }
+
+    .ctx-ring-fg.lvl-warn { stroke: var(--sig-warning); }
+    .ctx-ring-fg.lvl-danger { stroke: var(--sig-danger); }
+
+    .ctx-ring-pct {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    .ctx-numbers {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .ctx-left-big {
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .ctx-subline {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .ctx-empty-note {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      margin-top: 2px;
+    }
+
+    .ctx-bar-wrap {
+      margin-top: 9px;
+    }
+
+    .linear-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border-secondary);
+      overflow: hidden;
+    }
+
+    .linear-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent-primary);
+      transition: width 0.25s ease, background-color 0.2s ease;
+    }
+
+    .linear-fill.lvl-ok { background: var(--sig-success); }
+    .linear-fill.lvl-warn { background: var(--sig-warning); }
+    .linear-fill.lvl-danger { background: var(--sig-danger); }
+
+    .compaction-chip {
+      width: 100%;
+      margin-top: 8px;
+      padding: 4px 8px;
+      border-radius: var(--radius-chip);
+      border: 1px solid var(--border-secondary);
+      background: var(--bg-primary);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .compaction-chip.has-compactions {
+      border-color: var(--sig-warning);
+      background: var(--bg-warning-soft);
+      color: var(--sig-warning);
+      font-weight: 600;
+    }
+
+    /* Context X-Ray */
+    .xray-trigger {
+      width: 100%;
+      min-height: 26px;
+      padding: 6px 0 2px;
+      margin-top: 4px;
+      background: transparent;
+      border: none;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+      text-align: left;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .xray-trigger:hover {
+        background: transparent;
+      }
+    }
+
+    .xray-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .xray-bar {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+      background: var(--border-secondary);
+    }
+
+    .xray-seg {
+      height: 100%;
+      transition: width 0.25s ease;
+    }
+
+    .xray-seg.seg-rules { background: var(--xray-rules); }
+    .xray-seg.seg-user { background: var(--xray-user); }
+    .xray-seg.seg-model { background: var(--xray-model); }
+    .xray-seg.seg-tools { background: var(--xray-tools); }
+
+    .xray-legend {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px 8px;
+      margin-top: 6px;
+      padding: 6px 8px;
+      border-radius: var(--radius-chip);
+      background: var(--bg-primary);
+      border: 1px solid var(--border-secondary);
+      font-size: 11.5px;
+    }
+
+    .xray-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .xray-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    /* Handoff Card */
+    .handoff-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .handoff-hint {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .handoff-status {
+      font-size: 11.5px;
+      padding: 6px 8px;
+      border-radius: var(--radius-chip);
+      background: var(--bg-info-soft);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
+      overflow-wrap: anywhere;
+    }
+
+    .handoff-status.status-error {
+      background: var(--bg-danger-soft);
+      border-color: var(--sig-danger);
+      color: var(--sig-danger);
+    }
+
+    .threshold-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-secondary);
+    }
+
+    .threshold-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .threshold-slider {
+      width: 100%;
+      accent-color: var(--accent-primary);
+      cursor: pointer;
+    }
+
+    /* Subagents Card */
+    .sub-counts {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .sub-count-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-primary);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .sub-count-pill.st-running {
+      border-color: var(--sig-success);
+      background: var(--bg-success-soft);
+      color: var(--sig-success);
+    }
+
+    .sub-count-pill.st-waiting {
+      border-color: var(--sig-warning);
+      background: var(--bg-warning-soft);
+      color: var(--sig-warning);
+    }
+
+    .sub-count-pill.st-error {
+      border-color: var(--sig-danger);
+      background: var(--bg-danger-soft);
+      color: var(--sig-danger);
+    }
+
+    .sub-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--text-tertiary);
+    }
+
+    .sub-dot.st-running { background: var(--sig-success); }
+    .sub-dot.st-waiting { background: var(--sig-warning); }
+    .sub-dot.st-error { background: var(--sig-danger); }
+    .sub-dot.st-done { background: var(--text-tertiary); }
+
+    .sub-empty {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      padding: 2px 0;
+    }
+
+    .sub-model-summary {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 8px;
+      padding: 7px 9px;
+      border-radius: var(--radius-chip);
+      background: var(--bg-primary);
+      border: 1px solid var(--border-secondary);
+    }
+
+    .sub-model-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+    }
+
+    .sub-model-group-label {
+      font-weight: 700;
+      color: var(--text-secondary);
+      min-width: 44px;
+    }
+
+    .sub-model-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
+      color: var(--text-primary);
+    }
+
+    .sub-model-chip.chip-active {
+      border-color: var(--sig-success);
+      background: var(--bg-success-soft);
+    }
+
+    .sub-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .sub-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      text-align: left;
+      border-radius: var(--radius-chip);
+      background: var(--bg-primary);
+      border: 1px solid var(--border-secondary);
+      min-width: 0;
+    }
+
+    .sub-row.st-running { border-color: var(--sig-success); }
+    .sub-row.st-error { border-color: var(--sig-danger); background: var(--bg-danger-soft); }
+
+    .sub-row-main {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .sub-row-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      min-width: 0;
+    }
+
+    .sub-row-role {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sub-row-sub {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sub-row-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 1px;
+      flex-shrink: 0;
+      font-size: 11px;
+    }
+
+    .sub-row-status {
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .sub-row-status.st-running { color: var(--sig-success); }
+    .sub-row-status.st-waiting { color: var(--sig-warning); }
+    .sub-row-status.st-error { color: var(--sig-danger); }
+
+    .sub-row-meta {
+      font-size: 10.5px;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+    }
+
+    .sub-more-btn {
+      align-self: flex-start;
+      margin-top: 2px;
+      padding: 3px 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* Quotas */
+    .quota-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .quota-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .quota-row-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .quota-title-nowrap { white-space: nowrap; }
+
+    .quota-reset-sub {
+      font-size: 11px;
+      line-height: 1.3;
+      margin-top: 1px;
+    }
+
+    .quota-reset-danger {
+      color: var(--sig-danger);
+      font-weight: 700;
+    }
+
+    .quota-pool-divider {
+      margin-top: 8px;
+      padding-top: 9px;
+      border-top: 1px solid var(--border-secondary);
+    }
+
+    .quota-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .quota-active-pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--bg-info-soft);
+      color: var(--accent-primary);
+      margin-left: 5px;
+    }
+
+    .quota-unavailable {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 4px 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.48);
+      display: flex;
+      justify-content: flex-end;
+      z-index: 50;
+    }
+
+    .drawer-panel {
+      width: min(100%, 420px);
+      height: 100%;
+      background: var(--bg-primary);
+      border-left: 1px solid var(--border-primary);
+      display: flex;
+      flex-direction: column;
+      padding: 12px;
+      gap: 8px;
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-secondary);
+      padding-bottom: 8px;
+    }
+
+    .drawer-title {
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .drawer-body {
+      flex: 1 1 auto;
+      overflow: auto;
+      margin: 0;
+      padding: 10px;
+      border-radius: var(--radius-chip);
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
+      font-family: var(--font-main);
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="cockpit-root" id="cockpit-root">
+    <div class="cockpit-shell">
+      <header class="bento-card header-card">
+        <div class="header-top">
+          <div class="project-wrap">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="8" rx="1.5"></rect>
+              <rect x="13" y="3" width="8" height="8" rx="1.5"></rect>
+              <rect x="3" y="13" width="18" height="8" rx="1.5"></rect>
+            </svg>
+            <span class="project-name" id="project-name" title="Loading metrics...">Loading...</span>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn-subtle hidden" id="btn-copy-path" title="Copy workspace path to clipboard">Copy path</button>
+            <span class="live-pill state-loading tabular" id="live-pill" aria-live="polite">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="live-pill-text">Loading...</span>
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Threshold Banner -->
+      <div class="alert-banner hidden" id="threshold-banner">
+        <div class="banner-row">
+          <div>
+            <div class="banner-title" id="threshold-banner-title">Context threshold reached</div>
+            <div class="banner-sub" id="threshold-banner-sub">Move context to a fresh session before server compaction.</div>
+          </div>
+          <button type="button" class="btn-primary" id="btn-banner-handoff">Handoff to New Session</button>
+        </div>
+      </div>
+
+      <!-- New Session Ready Banner -->
+      <div class="alert-banner banner-success hidden" id="new-session-banner">
+        <div class="banner-row">
+          <div>
+            <div class="banner-title">New session launched</div>
+            <div class="banner-sub" id="new-session-banner-sub">Handoff transferred to a fresh conversation.</div>
+          </div>
+          <button type="button" class="btn-subtle" id="btn-open-new-session">Open Session ↗</button>
+        </div>
+      </div>
+
+      <!-- Handoff Action Card -->
+      <article class="bento-card" id="card-handoff">
+        <div class="card-head">
+          <span class="card-title">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="M13 6l6 6-6 6"></path>
+            </svg>
+            Session Handoff (Auto-Relay)
+          </span>
+          <span class="card-meta" id="handoff-model-badge">gemini-4-neon-high</span>
+        </div>
+
+        <div class="handoff-stack">
+          <button type="button" class="btn-primary btn-full" id="btn-manual-handoff">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="M13 6l6 6-6 6"></path>
+            </svg>
+            <span id="btn-manual-handoff-label">Handoff Now</span>
+          </button>
+
+          <p class="handoff-hint">
+            Writes a handoff file via <code>handoff</code> skill, prepares the starter prompt, and opens a fresh session in the same project folder.
+          </p>
+
+          <div class="handoff-status hidden" id="handoff-status"></div>
+
+          <div class="threshold-row">
+            <div class="threshold-head tabular">
+              <span>Reminder threshold</span>
+              <strong id="threshold-value-label">70% (~358k)</strong>
+            </div>
+            <input type="range" class="threshold-slider" id="threshold-slider" min="50" max="95" step="5" value="70">
+          </div>
+        </div>
+      </article>
+
+      <!-- Subagents Radar Card -->
+      <article class="bento-card" id="card-subagents">
+        <div class="card-head">
+          <span class="card-title">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="5" r="2.5"></circle>
+              <circle cx="6" cy="18" r="2.5"></circle>
+              <circle cx="18" cy="18" r="2.5"></circle>
+              <path d="M12 7.5v4.5M12 12l-5 3.8M12 12l5 3.8"></path>
+            </svg>
+            Subagents
+          </span>
+          <div class="sub-counts tabular" id="subagents-counts"></div>
+        </div>
+        <div id="subagents-body">
+          <div class="sub-empty">No subagents spawned in this session yet.</div>
+        </div>
+      </article>
+
+      <section class="cards-grid">
+        <!-- Card 1: Context Window (512k) -->
+        <article class="bento-card" id="card-memory">
+          <div class="card-head">
+            <span class="card-title">
+              <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 7v5l3 2"></path>
+              </svg>
+              Context Window (512k)
+            </span>
+            <span class="pct-pill tabular" id="ctx-pct-badge">0.0%</span>
+          </div>
+
+          <div class="ctx-main-row">
+            <div class="ctx-ring-wrap" aria-hidden="true">
+              <svg class="ctx-ring-svg" viewBox="0 0 48 48">
+                <circle class="ctx-ring-bg" cx="24" cy="24" r="19"></circle>
+                <circle class="ctx-ring-fg" id="ctx-ring-fg" cx="24" cy="24" r="19" stroke-dasharray="119.38" stroke-dashoffset="119.38"></circle>
+              </svg>
+              <span class="ctx-ring-pct tabular" id="ctx-ring-text">0%</span>
+            </div>
+            <div class="ctx-numbers">
+              <div class="ctx-left-big tabular" id="ctx-left-big">512k left</div>
+              <div class="ctx-subline tabular" id="ctx-subline">used 0k / 512k (0.0%)</div>
+              <div class="ctx-empty-note hidden" id="ctx-empty-note">Waiting for first model response</div>
+            </div>
+          </div>
+
+          <div class="ctx-bar-wrap">
+            <div class="linear-track">
+              <div class="linear-fill" id="ctx-linear-fill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <button type="button" class="compaction-chip tabular" id="btn-compactions" title="Click to inspect compaction history for this session">
+            <span id="ctx-compactions-text">Compactions: 0 (no loss)</span>
+          </button>
+
+          <button type="button" class="xray-trigger" id="xray-toggle" aria-expanded="false" title="Click to inspect context breakdown">
+            <div class="xray-head">
+              <span>Context X-Ray</span>
+              <span id="xray-expand-hint">Details ▾</span>
+            </div>
+            <div class="xray-bar" aria-hidden="true">
+              <div class="xray-seg seg-rules" id="xray-seg-rules" style="width: 100%"></div>
+              <div class="xray-seg seg-user" id="xray-seg-user" style="width: 0%"></div>
+              <div class="xray-seg seg-model" id="xray-seg-model" style="width: 0%"></div>
+              <div class="xray-seg seg-tools" id="xray-seg-tools" style="width: 0%"></div>
+            </div>
+          </button>
+
+          <div class="xray-legend hidden tabular" id="xray-legend">
+            <div class="xray-item"><span class="xray-swatch" style="background: var(--xray-rules)"></span><span id="xray-lbl-rules">Rules: 100%</span></div>
+            <div class="xray-item"><span class="xray-swatch" style="background: var(--xray-user)"></span><span id="xray-lbl-user">You: 0%</span></div>
+            <div class="xray-item"><span class="xray-swatch" style="background: var(--xray-model)"></span><span id="xray-lbl-model">AI: 0%</span></div>
+            <div class="xray-item"><span class="xray-swatch" style="background: var(--xray-tools)"></span><span id="xray-lbl-tools">Files/Tools: 0%</span></div>
+          </div>
+        </article>
+
+        <!-- Card 2: Subscription Quotas 5h / 7d -->
+        <article class="bento-card" id="card-quotas">
+          <div class="card-head">
+            <span class="card-title">
+              <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 18h16M6 14l4-4 3 3 5-6"></path>
+              </svg>
+              Subscription Quotas (5h / 7d)
+            </span>
+            <span class="card-meta" id="quota-family-badge">Gemini</span>
+          </div>
+          <div id="quotas-body">
+            <div class="quota-unavailable">
+              <span>Reading 5h/7d quota pools...</span>
+            </div>
+          </div>
+        </article>
+      </section>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop hidden" id="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <span class="drawer-title" id="drawer-title">Compaction History</span>
+        <button type="button" class="btn-subtle" id="btn-drawer-close">Close</button>
+      </div>
+      <pre class="drawer-body" id="drawer-body"></pre>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var RING_CIRCUMFERENCE = 2 * Math.PI * 19;
+      var POLL_VISIBLE_MS = 2000;
+      var POLL_HIDDEN_MS = 15000;
+      var CTX_MAX_TOKENS = 512000;
+
+      var state = {
+        lastSnapshot: null,
+        lastSuccessTimeStr: '',
+        consecutiveFailures: 0,
+        inFlight: false,
+        pollTimer: null,
+        isXrayExpanded: false,
+        workspaceUris: [],
+        isCollectingHandoff: false,
+        collectingTimer: null,
+        isLaunchingNewSession: false,
+        launchedHandoffIds: new Set(),
+        readyNewSession: null,
+        showAllDoneSubagents: false,
+      };
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatClock(ms) {
+        try {
+          return new Date(ms || Date.now()).toLocaleTimeString('en-GB', { hour12: false });
+        } catch (_e) {
+          return '--:--:--';
+        }
+      }
+
+      function formatShortK(tokens) {
+        var n = Math.max(0, Math.round(Number(tokens) || 0));
+        if (n >= 1000) return Math.round(n / 1000) + 'k';
+        return String(n);
+      }
+
+      function formatResetWallClock(resetAtEpochMs) {
+        var ts = Number(resetAtEpochMs);
+        if (!Number.isFinite(ts) || ts <= 0) return '';
+        try {
+          var d = new Date(ts);
+          var now = new Date();
+          var hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+          var sameDay =
+            d.getFullYear() === now.getFullYear() &&
+            d.getMonth() === now.getMonth() &&
+            d.getDate() === now.getDate();
+          var diffHours = (ts - now.getTime()) / 3600000;
+          if (sameDay || (diffHours > 0 && diffHours < 20)) {
+            return 'at ' + hm;
+          }
+          var dayMonth = d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' });
+          return dayMonth + ' at ' + hm;
+        } catch (_e) {
+          return '';
+        }
+      }
+
+      function syncTheme() {
+        if (!document.documentElement) return;
+        var probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background, #f8fafc)';
+        document.documentElement.appendChild(probe);
+        var c = getComputedStyle(probe).color || '';
+        probe.remove();
+        var nums = (c.match(/[\d.]+/g) || []).map(Number);
+        if (nums.length >= 3) {
+          var scale = c.indexOf('color(') === 0 ? 1 : 255;
+          var r = nums[0] / scale;
+          var g = nums[1] / scale;
+          var b = nums[2] / scale;
+          var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          var isDark = lum < 0.5;
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        }
+      }
+
+      async function postSidecarApi(endpoint, payload) {
+        if (window.sidecar && typeof window.sidecar.fetch === 'function') {
+          var res = await window.sidecar.fetch(endpoint, {
+            method: 'POST',
+            body: JSON.stringify(payload || {}),
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        }
+        var localRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload || {}),
+        });
+        if (!localRes.ok) throw new Error('HTTP ' + localRes.status);
+        return localRes.json();
+      }
+
+      function getCurrentConversationId() {
+        return (
+          (window.sidecar && window.sidecar.conversationId) ||
+          (state.lastSnapshot && state.lastSnapshot.conversationId) ||
+          ''
+        );
+      }
+
+      function showHandoffStatus(text, isError) {
+        var el = $('handoff-status');
+        if (!text) {
+          el.classList.add('hidden');
+          el.textContent = '';
+          el.classList.remove('status-error');
+          return;
+        }
+        el.textContent = text;
+        el.classList.toggle('status-error', Boolean(isError));
+        el.classList.remove('hidden');
+      }
+
+      function setCollectingHandoff(active, statusMsg) {
+        state.isCollectingHandoff = Boolean(active);
+        clearTimeout(state.collectingTimer);
+        if (active) {
+          state.collectingTimer = setTimeout(function () {
+            state.isCollectingHandoff = false;
+            updateHandoffButtons();
+          }, 90000);
+        }
+        if (statusMsg !== undefined) {
+          showHandoffStatus(statusMsg, false);
+        }
+        updateHandoffButtons();
+      }
+
+      function updateHandoffButtons() {
+        var canSend = Boolean(
+          window.sidecar && window.sidecar.agent && typeof window.sidecar.agent.sendMessage === 'function',
+        );
+        var disabled = state.isCollectingHandoff || state.isLaunchingNewSession || !canSend;
+        $('btn-manual-handoff').disabled = disabled;
+        $('btn-banner-handoff').disabled = disabled;
+        if (state.isLaunchingNewSession) {
+          $('btn-manual-handoff-label').textContent = 'Launching new session...';
+        } else if (state.isCollectingHandoff) {
+          $('btn-manual-handoff-label').textContent = 'Collecting handoff...';
+        } else {
+          $('btn-manual-handoff-label').textContent = 'Handoff Now';
+        }
+      }
+
+      function navigateToConversation(newConvId) {
+        if (!newConvId) return false;
+        if (window.sidecar && window.sidecar.ui && typeof window.sidecar.ui.toggleConversation === 'function') {
+          try {
+            window.sidecar.ui.toggleConversation(newConvId, { openSidePanel: true });
+            return true;
+          } catch (_err) {
+            return false;
+          }
+        }
+        return false;
+      }
+
+      function renderNewSessionBanner() {
+        var banner = $('new-session-banner');
+        if (!state.readyNewSession || !state.readyNewSession.conversationId) {
+          banner.classList.add('hidden');
+          return;
+        }
+        $('new-session-banner-sub').textContent =
+          'Loaded ' + state.readyNewSession.fileName + ' in a fresh session.';
+        banner.classList.remove('hidden');
+      }
+
+      async function launchNewSessionFromHandoff(pending) {
+        if (!pending || !pending.handoffPath) return;
+        if (state.isLaunchingNewSession) return;
+        if (pending.id && state.launchedHandoffIds.has(pending.id)) return;
+
+        state.isLaunchingNewSession = true;
+        if (pending.id) state.launchedHandoffIds.add(pending.id);
+        updateHandoffButtons();
+        showHandoffStatus('Opening fresh session in the same project workspace...', false);
+
+        try {
+          if (pending.id) {
+            await postSidecarApi('/api/handoff/mark-launching', { handoffId: pending.id });
+          }
+
+          var res = await postSidecarApi('/api/handoff/start-conversation', {
+            handoffPath: pending.handoffPath,
+            title: pending.title || '',
+            chainTag: pending.chainTag || '',
+            seq: pending.seq || 1,
+            sourceConversationId: getCurrentConversationId(),
+            workspaceUris: state.workspaceUris,
+            workspacePath: (state.lastSnapshot && state.lastSnapshot.workspacePath) || '',
+          });
+
+          if (!res || !res.ok) {
+            throw new Error((res && res.error) || 'Failed to launch new conversation');
+          }
+
+          var newConvId = res.conversationId || '';
+          if (pending.id && newConvId) {
+            await postSidecarApi('/api/handoff/mark-launching', {
+              handoffId: pending.id,
+              launchedConversationId: newConvId,
+            });
+          }
+
+          var fileName = String(pending.handoffPath).split('/').pop() || 'handoff.md';
+          state.readyNewSession = {
+            conversationId: newConvId,
+            fileName: fileName,
+            handoffPath: pending.handoffPath,
+          };
+          renderNewSessionBanner();
+          setCollectingHandoff(false, '');
+          navigateToConversation(newConvId);
+        } catch (err) {
+          if (pending.id) state.launchedHandoffIds.delete(pending.id);
+          setCollectingHandoff(false);
+          showHandoffStatus('Auto-launch error: ' + (err && err.message ? err.message : String(err)), true);
+        } finally {
+          state.isLaunchingNewSession = false;
+          updateHandoffButtons();
+        }
+      }
+
+      async function triggerManualHandoff() {
+        if (state.isCollectingHandoff || state.isLaunchingNewSession) return;
+        if (!(window.sidecar && window.sidecar.agent && typeof window.sidecar.agent.sendMessage === 'function')) {
+          showHandoffStatus('Sidecar chat bridge is unavailable. Reload Antigravity after plugin update.', true);
+          return;
+        }
+
+        var convId = getCurrentConversationId();
+        var wsPath = (state.lastSnapshot && state.lastSnapshot.workspacePath) || '';
+        setCollectingHandoff(true, 'Stopping current task and requesting handoff file...');
+
+        try {
+          if (convId && convId !== 'empty-session') {
+            await postSidecarApi('/api/handoff/request', {
+              conversationId: convId,
+              workspacePath: wsPath,
+            });
+          }
+
+          var promptText =
+            'STOP CURRENT WORK. Immediately stop the current task (do not finish remaining steps here — move them into "Where We\'re Going"), ' +
+            'run the `handoff` skill in Button / Auto-Relay Mode (3 tool turns: gather -> write_file -> index.py + cockpit_register_handoff), ' +
+            'and stop completely in this session.';
+
+          await window.sidecar.agent.sendMessage(promptText, convId);
+          showHandoffStatus('Agent is writing the handoff file. New session will open automatically once registered...', false);
+        } catch (err) {
+          setCollectingHandoff(false);
+          showHandoffStatus('Failed to send handoff command: ' + (err && err.message ? err.message : String(err)), true);
+        }
+      }
+
+      function renderSubagentsCard(snapshot) {
+        var data = snapshot.subagents;
+        var countsEl = $('subagents-counts');
+        var bodyEl = $('subagents-body');
+
+        if (!data) {
+          countsEl.innerHTML = '<span class="sub-count-pill st-waiting">Reload needed</span>';
+          bodyEl.innerHTML = '<div class="sub-empty">Sidecar backend is still running an older version. Quit (Cmd+Q) and reopen Antigravity to enable Subagents radar.</div>';
+          return;
+        }
+
+        if (!data.summary || data.summary.total === 0) {
+          countsEl.innerHTML = '<span class="sub-count-pill">Total: 0</span>';
+          bodyEl.innerHTML = '<div class="sub-empty">No subagents spawned in this session yet.</div>';
+          return;
+        }
+
+        var s = data.summary;
+        var pills = [];
+        if (s.error > 0) {
+          pills.push('<span class="sub-count-pill st-error"><span class="sub-dot st-error"></span>Error: ' + s.error + '</span>');
+        }
+        if (s.running > 0) {
+          pills.push('<span class="sub-count-pill st-running"><span class="sub-dot st-running"></span>Running: ' + s.running + '</span>');
+        }
+        if (s.waiting > 0) {
+          pills.push('<span class="sub-count-pill st-waiting"><span class="sub-dot st-waiting"></span>Waiting: ' + s.waiting + '</span>');
+        }
+        pills.push('<span class="sub-count-pill">Done: ' + s.done + '</span>');
+        countsEl.innerHTML = pills.join('');
+
+        var html = '';
+        var activeByModel = Array.isArray(data.activeByModel) ? data.activeByModel : [];
+        var doneByModel = Array.isArray(data.doneByModel) ? data.doneByModel : [];
+
+        if (activeByModel.length > 0 || doneByModel.length > 0) {
+          html += '<div class="sub-model-summary tabular">';
+          if (activeByModel.length > 0) {
+            html += '<div class="sub-model-group"><span class="sub-model-group-label">Active:</span>';
+            html += activeByModel
+              .map(function (m) {
+                return '<span class="sub-model-chip chip-active">' + m.count + '&times; ' + escapeHtml(m.model) + '</span>';
+              })
+              .join('');
+            html += '</div>';
+          }
+          if (doneByModel.length > 0) {
+            html += '<div class="sub-model-group"><span class="sub-model-group-label">Done:</span>';
+            html += doneByModel
+              .map(function (m) {
+                return '<span class="sub-model-chip">' + m.count + '&times; ' + escapeHtml(m.model) + '</span>';
+              })
+              .join('');
+            html += '</div>';
+          }
+          html += '</div>';
+        }
+
+        var items = Array.isArray(data.items) ? data.items : [];
+        var activeItems = items.filter(function (it) { return it.status !== 'done'; });
+        var doneItems = items.filter(function (it) { return it.status === 'done'; });
+        var visibleDone = state.showAllDoneSubagents ? doneItems : doneItems.slice(0, 3);
+        var hiddenDoneCount = Math.max(0, doneItems.length - visibleDone.length);
+        var visibleItems = activeItems.concat(visibleDone);
+
+        html += '<div class="sub-list">';
+        html += visibleItems
+          .map(function (it) {
+            var stCls = 'st-' + escapeHtml(it.status || 'waiting');
+            var prefix = it.depth > 1 ? '&#8627; ' : '';
+            var modelStr = it.displayModel || it.modelLabel || 'Unknown';
+            var metaRight = (it.spentTokensStr && it.spentTokensStr !== '0' ? it.spentTokensStr + ' · ' : '') + (it.ctxLeftStr ? it.ctxLeftStr + ' left' : '');
+            var statusRight = it.activityHint || it.statusLabel || it.status;
+            return (
+              '<button type="button" class="sub-row ' + stCls + '" data-sub-id="' + escapeHtml(it.id) + '" title="Click to open subagent conversation">' +
+                '<div class="sub-row-main">' +
+                  '<div class="sub-row-title">' +
+                    '<span class="sub-dot ' + stCls + '"></span>' +
+                    '<span class="sub-row-role">' + prefix + escapeHtml(it.role || 'Subagent') + '</span>' +
+                  '</div>' +
+                  '<div class="sub-row-sub">' + escapeHtml(modelStr) + '</div>' +
+                '</div>' +
+                '<div class="sub-row-right tabular">' +
+                  '<span class="sub-row-status ' + stCls + '">' + escapeHtml(statusRight) + '</span>' +
+                  (metaRight ? '<span class="sub-row-meta">' + escapeHtml(metaRight) + '</span>' : '') +
+                '</div>' +
+              '</button>'
+            );
+          })
+          .join('');
+        if (hiddenDoneCount > 0) {
+          html += '<button type="button" class="sub-more-btn" id="btn-subagents-more">Show ' + hiddenDoneCount + ' more done</button>';
+        } else if (state.showAllDoneSubagents && doneItems.length > 3) {
+          html += '<button type="button" class="sub-more-btn" id="btn-subagents-more">Collapse done list</button>';
+        }
+        html += '</div>';
+
+        bodyEl.innerHTML = html;
+
+        bodyEl.querySelectorAll('.sub-row[data-sub-id]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var subId = btn.getAttribute('data-sub-id');
+            if (subId) navigateToConversation(subId);
+          });
+        });
+
+        var moreBtn = $('btn-subagents-more');
+        if (moreBtn) {
+          moreBtn.addEventListener('click', function () {
+            state.showAllDoneSubagents = !state.showAllDoneSubagents;
+            if (state.lastSnapshot) renderSubagentsCard(state.lastSnapshot);
+          });
+        }
+      }
+
+      function renderReconnectState() {
+        var pill = $('live-pill');
+        pill.className = 'live-pill state-reconnect tabular';
+        var suffix = state.lastSuccessTimeStr ? ' · ' + state.lastSuccessTimeStr : '';
+        $('live-pill-text').textContent = 'Reconnecting...' + suffix;
+      }
+
+      function renderQuotasCard(snapshot) {
+        var quotas = snapshot.quotas;
+        var body = $('quotas-body');
+        var activeFamily = snapshot.activeModelFamily === 'claude_gpt' ? 'claude_gpt' : 'gemini';
+        $('quota-family-badge').textContent = activeFamily === 'claude_gpt' ? 'Claude' : 'Gemini';
+
+        if (!quotas || !quotas.available || (!quotas.gemini && !quotas.claude_gpt)) {
+          body.innerHTML =
+            '<div class="quota-unavailable">' +
+              '<span>5h/7d quota pools temporarily unavailable</span>' +
+              '<button type="button" class="btn-subtle" id="btn-refresh-quotas">Refresh</button>' +
+            '</div>';
+          var btn = $('btn-refresh-quotas');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              fetchSnapshot({ forceRefreshQuotas: true });
+            });
+          }
+          return;
+        }
+
+        var labels = { gemini: 'Gemini Models', claude_gpt: 'Claude Models' };
+        var secondaryKey = activeFamily === 'claude_gpt' ? 'gemini' : 'claude_gpt';
+        var actualPrimaryKey = quotas[activeFamily] ? activeFamily : secondaryKey;
+        var actualSecondaryKey = actualPrimaryKey === 'claude_gpt' ? 'gemini' : 'claude_gpt';
+        var primaryPool = quotas[actualPrimaryKey];
+        var secondaryPool = quotas[actualSecondaryKey];
+
+        function barLevel(pct) {
+          var val = Number(pct);
+          if (!Number.isFinite(val)) return '';
+          if (val <= 10) return 'lvl-danger';
+          if (val <= 30) return 'lvl-warn';
+          return 'lvl-ok';
+        }
+
+        function renderRow(title, item) {
+          var pct = Math.max(0, Math.min(100, Math.round(Number(item && item.remainingPct != null ? item.remainingPct : 0))));
+          var levelClass = barLevel(pct);
+          var isCritical = pct <= 10;
+          var wallClock = formatResetWallClock(item && item.resetAtEpochMs);
+          var inStr = item && item.resetInStr ? String(item.resetInStr).trim() : '';
+          var resetText = '';
+          if (wallClock && inStr) {
+            resetText = 'Resets ' + escapeHtml(wallClock) + ' (in ' + escapeHtml(inStr) + ')';
+          } else if (inStr) {
+            resetText = 'Resets in ' + escapeHtml(inStr);
+          } else if (wallClock) {
+            resetText = 'Resets ' + escapeHtml(wallClock);
+          }
+          var resetCls = isCritical
+            ? 'card-meta quota-reset-sub quota-reset-danger tabular'
+            : 'card-meta quota-reset-sub tabular';
+          return (
+            '<div class="quota-row">' +
+              '<div class="quota-row-head tabular">' +
+                '<span class="quota-title-nowrap">' + escapeHtml(title) + ': <strong>' + pct + '% left</strong></span>' +
+              '</div>' +
+              '<div class="linear-track">' +
+                '<div class="linear-fill ' + levelClass + '" style="width: ' + pct + '%"></div>' +
+              '</div>' +
+              (resetText ? '<div class="' + resetCls + '">' + resetText + '</div>' : '') +
+            '</div>'
+          );
+        }
+
+        function renderPoolBlock(poolKey, poolData, opts) {
+          if (!poolData || (!poolData.h5 && !poolData.d7)) return '';
+          var activeBadge = opts.isActive ? '<span class="quota-active-pill">Active</span>' : '';
+          var refreshHtml = opts.withRefresh
+            ? '<button type="button" class="btn-subtle" id="btn-refresh-quotas" title="Force refresh quota pools">Refresh</button>'
+            : '';
+          var sec = '<div class="quota-block' + (opts.isSecond ? ' quota-pool-divider' : '') + '">';
+          sec +=
+            '<div class="quota-head-row">' +
+              '<span class="card-meta" style="font-weight:600;color:var(--text-primary);">' + escapeHtml(labels[poolKey]) + activeBadge + '</span>' +
+              refreshHtml +
+            '</div>';
+          if (poolData.h5) sec += renderRow('5h Limit', poolData.h5);
+          if (poolData.d7) sec += renderRow('7d Limit', poolData.d7);
+          sec += '</div>';
+          return sec;
+        }
+
+        var html = renderPoolBlock(actualPrimaryKey, primaryPool, {
+          isActive: actualPrimaryKey === activeFamily,
+          withRefresh: true,
+          isSecond: false,
+        });
+        if (secondaryPool && (secondaryPool.h5 || secondaryPool.d7)) {
+          html += renderPoolBlock(actualSecondaryKey, secondaryPool, {
+            isActive: actualSecondaryKey === activeFamily,
+            withRefresh: false,
+            isSecond: Boolean(html),
+          });
+        }
+        body.innerHTML = html;
+
+        var refreshBtn = $('btn-refresh-quotas');
+        if (refreshBtn) {
+          refreshBtn.addEventListener('click', function () {
+            fetchSnapshot({ forceRefreshQuotas: true });
+          });
+        }
+      }
+
+      function renderSnapshot(snapshot) {
+        if (!snapshot) return;
+        state.lastSnapshot = snapshot;
+
+        var pill = $('live-pill');
+        pill.className = 'live-pill tabular';
+        $('live-pill-text').textContent = 'Live · ' + (state.lastSuccessTimeStr || formatClock(snapshot.generatedAtMs));
+
+        var projectLabel = snapshot.projectName || 'Current Session';
+        $('project-name').textContent = projectLabel;
+        $('project-name').title = snapshot.workspacePath || projectLabel;
+        $('btn-copy-path').classList.toggle('hidden', !snapshot.workspacePath);
+
+        if (snapshot.settings) {
+          var th = Number(snapshot.settings.handoffThresholdPct) || 70;
+          var slider = $('threshold-slider');
+          if (document.activeElement !== slider) {
+            slider.value = String(th);
+          }
+          var thK = Math.round(((th / 100) * CTX_MAX_TOKENS) / 1000);
+          $('threshold-value-label').textContent = th + '% (~' + thK + 'k)';
+          $('handoff-model-badge').textContent = snapshot.settings.newSessionModel || 'gemini-4-neon-high';
+        }
+
+        var ctx = snapshot.context || {
+          ctxLeftStr: '512k',
+          ctxUsedStr: '0k',
+          ctxMaxStr: '512k',
+          ctxUsedPct: 0,
+          isEmpty: true,
+        };
+        var pct = Math.max(0, Math.min(100, Number(ctx.ctxUsedPct) || 0));
+        var pctStr = pct.toFixed(1) + '%';
+        var effectiveTh = (snapshot.sessionState && snapshot.sessionState.effectiveThresholdPct) || 70;
+        var levelClass = '';
+        if (pct >= 90) levelClass = 'lvl-danger';
+        else if (pct >= effectiveTh) levelClass = 'lvl-warn';
+
+        var badge = $('ctx-pct-badge');
+        badge.textContent = pctStr;
+        badge.className = 'pct-pill tabular' + (levelClass ? ' ' + levelClass : '');
+
+        $('ctx-left-big').textContent = ctx.ctxLeftStr + ' left';
+        $('ctx-subline').textContent = 'used ' + ctx.ctxUsedStr + ' / ' + ctx.ctxMaxStr + ' (' + pctStr + ')';
+        $('ctx-empty-note').classList.toggle('hidden', !ctx.isEmpty);
+
+        var ringFg = $('ctx-ring-fg');
+        ringFg.setAttribute('class', 'ctx-ring-fg' + (levelClass ? ' ' + levelClass : ''));
+        var offset = RING_CIRCUMFERENCE * (1 - pct / 100);
+        ringFg.style.strokeDashoffset = String(offset.toFixed(2));
+        $('ctx-ring-text').textContent = Math.round(pct) + '%';
+
+        var linearFill = $('ctx-linear-fill');
+        linearFill.className = 'linear-fill' + (levelClass ? ' ' + levelClass : '');
+        linearFill.style.width = pct + '%';
+
+        var showThresholdBanner = !ctx.isEmpty && pct >= effectiveTh && !state.readyNewSession;
+        $('threshold-banner').classList.toggle('hidden', !showThresholdBanner);
+        if (showThresholdBanner) {
+          $('threshold-banner-title').textContent = 'Context at ' + pctStr + ' (threshold ' + effectiveTh + '%)';
+          $('threshold-banner-sub').textContent =
+            ctx.ctxUsedStr + ' / ' + ctx.ctxMaxStr + ' used. Hand off now to avoid server compaction.';
+        }
+
+        var compCnt = Math.max(0, Number(ctx.compactionsCount) || 0);
+        var compBtn = $('btn-compactions');
+        var compTxt = $('ctx-compactions-text');
+        compBtn.classList.toggle('has-compactions', compCnt > 0);
+        if (compCnt === 0) {
+          compTxt.textContent = 'Compactions: 0 (no loss)';
+        } else {
+          var lastC = ctx.lastCompaction;
+          var dropPart = lastC && lastC.fromStr && lastC.toStr ? ' (' + lastC.fromStr + ' -> ' + lastC.toStr + ')' : '';
+          compTxt.textContent = 'Compactions: ' + compCnt + dropPart;
+        }
+
+        var xray = snapshot.xray || { rulesPct: 100, userPct: 0, modelPct: 0, toolsPct: 0 };
+        $('xray-seg-rules').style.width = xray.rulesPct + '%';
+        $('xray-seg-user').style.width = xray.userPct + '%';
+        $('xray-seg-model').style.width = xray.modelPct + '%';
+        $('xray-seg-tools').style.width = xray.toolsPct + '%';
+
+        var xraySummary =
+          'Rules ' + xray.rulesPct + '% (' + formatShortK(xray.rulesTokens) + ') · ' +
+          'You ' + xray.userPct + '% (' + formatShortK(xray.userTokens) + ') · ' +
+          'AI ' + xray.modelPct + '% (' + formatShortK(xray.modelTokens) + ') · ' +
+          'Files/Tools ' + xray.toolsPct + '% (' + formatShortK(xray.toolsTokens) + ')';
+        $('xray-toggle').title = xraySummary;
+        $('xray-lbl-rules').textContent = 'Rules: ' + xray.rulesPct + '% (' + formatShortK(xray.rulesTokens) + ')';
+        $('xray-lbl-user').textContent = 'You: ' + xray.userPct + '% (' + formatShortK(xray.userTokens) + ')';
+        $('xray-lbl-model').textContent = 'AI: ' + xray.modelPct + '% (' + formatShortK(xray.modelTokens) + ')';
+        $('xray-lbl-tools').textContent = 'Files/Tools: ' + xray.toolsPct + '% (' + formatShortK(xray.toolsTokens) + ')';
+        $('xray-legend').classList.toggle('hidden', !state.isXrayExpanded);
+        $('xray-expand-hint').textContent = state.isXrayExpanded ? 'Hide ▴' : 'Details ▾';
+
+        renderSubagentsCard(snapshot);
+        renderQuotasCard(snapshot);
+        updateHandoffButtons();
+
+        // Auto-launch fresh session as soon as a handoff file is registered
+        if (snapshot.readyToLaunchNewSession && snapshot.pendingHandoff) {
+          launchNewSessionFromHandoff(snapshot.pendingHandoff);
+        }
+      }
+
+      async function fetchSnapshot(extra) {
+        if (state.inFlight) return;
+        state.inFlight = true;
+        try {
+          var payload = Object.assign(
+            {
+              conversationId: (window.sidecar && window.sidecar.conversationId) || '',
+              workspaceUris: state.workspaceUris,
+            },
+            extra || {},
+          );
+          var snap = await postSidecarApi('/api/snapshot', payload);
+          if (snap && snap.context) {
+            state.consecutiveFailures = 0;
+            state.lastSuccessTimeStr = formatClock(Date.now());
+            renderSnapshot(snap);
+          }
+        } catch (_err) {
+          state.consecutiveFailures += 1;
+          if (state.consecutiveFailures >= 3) {
+            renderReconnectState();
+          }
+        } finally {
+          state.inFlight = false;
+          scheduleNextPoll();
+        }
+      }
+
+      function scheduleNextPoll() {
+        if (state.pollTimer) {
+          clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+        var delay = document.visibilityState === 'hidden' ? POLL_HIDDEN_MS : POLL_VISIBLE_MS;
+        state.pollTimer = setTimeout(function () {
+          fetchSnapshot();
+        }, delay);
+      }
+
+      function openDrawer(title, bodyText) {
+        $('drawer-title').textContent = title;
+        $('drawer-body').textContent = bodyText;
+        $('drawer-backdrop').classList.remove('hidden');
+      }
+
+      function closeDrawer() {
+        $('drawer-backdrop').classList.add('hidden');
+      }
+
+      function init() {
+        syncTheme();
+        if (typeof MutationObserver === 'function' && document.documentElement) {
+          new MutationObserver(syncTheme).observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['style', 'class'],
+          });
+        }
+
+        $('btn-manual-handoff').addEventListener('click', triggerManualHandoff);
+        $('btn-banner-handoff').addEventListener('click', triggerManualHandoff);
+
+        $('btn-open-new-session').addEventListener('click', function () {
+          if (state.readyNewSession && state.readyNewSession.conversationId) {
+            navigateToConversation(state.readyNewSession.conversationId);
+          }
+        });
+
+        $('btn-copy-path').addEventListener('click', async function () {
+          var p = (state.lastSnapshot && state.lastSnapshot.workspacePath) || '';
+          if (!p) return;
+          try {
+            var res = await postSidecarApi('/api/clipboard', { text: p });
+            if (res && res.ok) {
+              var btn = $('btn-copy-path');
+              btn.textContent = 'Copied';
+              setTimeout(function () {
+                btn.textContent = 'Copy path';
+              }, 1400);
+            }
+          } catch (_err) {
+            // ignore
+          }
+        });
+
+        var slider = $('threshold-slider');
+        slider.addEventListener('input', function () {
+          var val = Number(slider.value) || 70;
+          var k = Math.round(((val / 100) * CTX_MAX_TOKENS) / 1000);
+          $('threshold-value-label').textContent = val + '% (~' + k + 'k)';
+        });
+        slider.addEventListener('change', async function () {
+          var val = Number(slider.value) || 70;
+          try {
+            await postSidecarApi('/api/settings', {
+              handoffThresholdPct: val,
+              conversationId: getCurrentConversationId(),
+            });
+            fetchSnapshot();
+          } catch (_err) {
+            // ignore
+          }
+        });
+
+        $('xray-toggle').addEventListener('click', function () {
+          state.isXrayExpanded = !state.isXrayExpanded;
+          $('xray-legend').classList.toggle('hidden', !state.isXrayExpanded);
+          $('xray-toggle').setAttribute('aria-expanded', String(state.isXrayExpanded));
+          $('xray-expand-hint').textContent = state.isXrayExpanded ? 'Hide ▴' : 'Details ▾';
+        });
+
+        $('btn-compactions').addEventListener('click', function () {
+          var ctx = (state.lastSnapshot && state.lastSnapshot.context) || {};
+          var events = Array.isArray(ctx.compactionEvents) ? ctx.compactionEvents : [];
+          if (events.length === 0) {
+            openDrawer(
+              'Compactions: 0 (intact)',
+              'Context has not been compacted in this session yet; all conversation details are intact.\n\nAntigravity pre-compaction ceiling is ~512k tokens.'
+            );
+            return;
+          }
+          var lines = events.map(function (ev, i) {
+            var ts = ev.createdAtMs ? formatClock(ev.createdAtMs) : '--:--:--';
+            return (i + 1) + '. [' + ts + '] Step #' + ev.stepIndex + ': compacted ' + ev.fromStr + ' -> ' + ev.toStr;
+          });
+          openDrawer('Session compactions: ' + events.length, lines.join('\n'));
+        });
+
+        $('btn-drawer-close').addEventListener('click', closeDrawer);
+        $('drawer-backdrop').addEventListener('click', function (ev) {
+          if (ev.target === $('drawer-backdrop')) closeDrawer();
+        });
+        window.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Escape') closeDrawer();
+        });
+
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') {
+            fetchSnapshot();
+          } else {
+            scheduleNextPoll();
+          }
+        });
+
+        if (window.sidecar && typeof window.sidecar.onWorkspaceChange === 'function') {
+          window.sidecar.onWorkspaceChange(function (uris) {
+            state.workspaceUris = Array.isArray(uris) ? uris : [];
+            fetchSnapshot();
+          });
+        }
+
+        fetchSnapshot();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

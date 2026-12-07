@@ -1,0 +1,11 @@
+{
+  "name": "antigravity-ru-cockpit",
+  "displayName": "Session Cockpit (Context, Quotas & Handoff)",
+  "version": "0.3.0",
+  "description": "macOS side panel for Antigravity: live 512k context meter, Memory X-Ray, 5h/7d Gemini & Claude quotas, and one-click auto-handoff relay into a fresh session in the same workspace.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Session Cockpit side panel",
+    "Run handoff and move to a fresh session"
+  ]
+}

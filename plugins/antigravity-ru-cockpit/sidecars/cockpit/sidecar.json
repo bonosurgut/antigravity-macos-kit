@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Session Cockpit",
+  "description": "Live macOS side panel: context window (512k), Memory X-Ray, 5h/7d quotas, and one-click auto-handoff to a fresh session in the same project.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": true
+  },
+  "ui_config": {
+    "display_name": "Session Cockpit",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Session Cockpit"
+      }
+    ]
+  }
+}

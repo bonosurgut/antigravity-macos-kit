@@ -1,0 +1,6 @@
+{
+  "name": "finder-reveal",
+  "displayName": "Finder Reveal",
+  "version": "1.0.0",
+  "description": "Inline artifact card with a one-click Reveal in Finder button on macOS."
+}
