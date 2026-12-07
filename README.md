@@ -35,7 +35,7 @@ git clone https://github.com/bonosurgut/antigravity-macos-kit.git ~/antigravity-
 1. Скопирует плагины в `~/.gemini/config/plugins/{antigravity-ru-cockpit,finder-reveal}` и скилл в `~/.gemini/config/skills/handoff`.
 2. Установит зависимости `finder-reveal` (`npm ci`) и соберёт встроенный интерфейс карточки (`ui/dist/card.html`).
 3. Прогонит все **11 автотестов** обоих плагинов (`8` тестов Cockpit + `3` теста Finder Reveal).
-4. Аккуратно допишет правило вызова карточки Finder в `~/.gemini/GEMINI.md` (с резервной копией `~/.gemini/GEMINI.md.bak-antigravity-kit`; повторный запуск не создаёт дублей).
+4. Аккуратно допишет в `~/.gemini/GEMINI.md` правила для кнопки Finder и одноразовой кнопки `[Session Cockpit](sidecar://antigravity-ru-cockpit/cockpit/)` внизу первого ответа каждого нового чата (с резервной копией `~/.gemini/GEMINI.md.bak-antigravity-kit`; повторный запуск не создаёт дублей).
 
 После установки **перезапустите Antigravity** (или откройте новый чат).
 
