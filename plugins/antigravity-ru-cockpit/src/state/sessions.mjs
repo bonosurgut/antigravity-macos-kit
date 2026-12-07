@@ -6,6 +6,7 @@ import { clampThresholdPct, DEFAULT_SETTINGS, MAX_THRESHOLD_PCT } from './settin
 
 export const HANDOFF_INTERRUPT_TTL_MS = 10 * 60 * 1000;
 export const PENDING_HANDOFF_MAX_AGE_MS = 12 * 3600 * 1000;
+export const HANDOFF_LAUNCH_LOCK_MS = 60 * 1000;
 
 export function getSessionsStatePath(dataDir) {
   return path.join(dataDir, 'sessions_state.json');
@@ -190,6 +191,57 @@ export function registerPendingHandoff(
     store.items = [item, ...store.items].slice(0, 50);
     writeJsonAtomic(getPendingHandoffsPath(dataDir), store);
     return item;
+  });
+}
+
+export function claimPendingHandoffForLaunch(
+  dataDir,
+  { handoffId = '', handoffPath = '', lockTtlMs = HANDOFF_LAUNCH_LOCK_MS, nowMs = Date.now() } = {},
+) {
+  return withFileLock(getPendingHandoffsLockPath(dataDir), () => {
+    const store = loadPendingHandoffs(dataDir);
+    const id = String(handoffId || '').trim();
+    const normPath = handoffPath ? normalizeFilePath(handoffPath) : '';
+
+    let target = null;
+    if (id) {
+      target = store.items.find((it) => it.id === id) || null;
+    } else if (normPath) {
+      target = store.items.find((it) => normalizeFilePath(it.handoffPath) === normPath) || null;
+    }
+
+    if (!target) {
+      return { claimed: false, reason: 'not_found', item: null };
+    }
+    if (target.consumed || target.launchedConversationId) {
+      return { claimed: false, reason: 'already_consumed', item: target };
+    }
+
+    const launchingAt = Number(target.launchingByUiAtMs || 0);
+    if (launchingAt > 0) {
+      const age = nowMs - launchingAt;
+      if (age >= -5000 && age < lockTtlMs) {
+        return { claimed: false, reason: 'already_launching', item: target };
+      }
+    }
+
+    target.launchingByUiAtMs = nowMs;
+    writeJsonAtomic(getPendingHandoffsPath(dataDir), store);
+    return { claimed: true, reason: 'claimed', item: target };
+  });
+}
+
+export function releasePendingHandoffLaunch(dataDir, handoffId) {
+  const id = String(handoffId || '').trim();
+  if (!id) return null;
+  return withFileLock(getPendingHandoffsLockPath(dataDir), () => {
+    const store = loadPendingHandoffs(dataDir);
+    const target = store.items.find((it) => it.id === id) || null;
+    if (target && !target.consumed && !target.launchedConversationId) {
+      target.launchingByUiAtMs = 0;
+      writeJsonAtomic(getPendingHandoffsPath(dataDir), store);
+    }
+    return target;
   });
 }
 

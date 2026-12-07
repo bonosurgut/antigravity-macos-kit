@@ -1287,11 +1287,8 @@
         showHandoffStatus('Opening fresh session in the same project workspace...', false);
 
         try {
-          if (pending.id) {
-            await postSidecarApi('/api/handoff/mark-launching', { handoffId: pending.id });
-          }
-
           var res = await postSidecarApi('/api/handoff/start-conversation', {
+            handoffId: pending.id || '',
             handoffPath: pending.handoffPath,
             title: pending.title || '',
             chainTag: pending.chainTag || '',
@@ -1305,14 +1302,15 @@
             throw new Error((res && res.error) || 'Failed to launch new conversation');
           }
 
-          var newConvId = res.conversationId || '';
-          if (pending.id && newConvId) {
-            await postSidecarApi('/api/handoff/mark-launching', {
-              handoffId: pending.id,
-              launchedConversationId: newConvId,
-            });
+          if (res.alreadyHandled) {
+            setCollectingHandoff(false, '');
+            if (res.conversationId) {
+              navigateToConversation(res.conversationId);
+            }
+            return;
           }
 
+          var newConvId = res.conversationId || '';
           var fileName = String(pending.handoffPath).split('/').pop() || 'handoff.md';
           state.readyNewSession = {
             conversationId: newConvId,

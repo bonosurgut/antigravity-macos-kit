@@ -8,6 +8,8 @@ import {
 import {
   getPendingHandoffsLockPath,
   getPendingHandoffsPath,
+  isHandoffInterruptActive,
+  loadAllSessionsState,
   loadPendingHandoffs,
   normalizeProjectRoot,
   PENDING_HANDOFF_MAX_AGE_MS,
@@ -207,20 +209,41 @@ export function registerPendingHandoffChecked(
   const finalChainTag = String(chainTag || info.chainTag || '').trim();
   const finalSeq = Math.max(1, Number(seq || info.seq) || 1);
 
+  let resolvedSourceConvId = String(sourceConversationId || '').trim();
+  if (!resolvedSourceConvId) {
+    const allStates = loadAllSessionsState(dataDir);
+    let bestId = '';
+    let bestTs = 0;
+    for (const [cid, st] of Object.entries(allStates)) {
+      if (!isHandoffInterruptActive(st)) continue;
+      if (finalProjectRoot && st?.workspacePath && !sameProjectRoot(st.workspacePath, finalProjectRoot)) {
+        continue;
+      }
+      const ts = Number(st?.handoffInterruptAtMs || 0);
+      if (ts > bestTs) {
+        bestTs = ts;
+        bestId = cid;
+      }
+    }
+    if (bestId) {
+      resolvedSourceConvId = bestId;
+    }
+  }
+
   const item = registerPendingHandoff(dataDir, {
     projectRoot: finalProjectRoot,
     handoffPath: info.path,
     title: finalTitle,
     chainTag: finalChainTag,
     seq: finalSeq,
-    sourceConversationId: String(sourceConversationId || '').trim(),
+    sourceConversationId: resolvedSourceConvId,
   });
 
-  if (sourceConversationId) {
+  if (resolvedSourceConvId) {
     const settings = loadSettings(dataDir);
     updateSessionState(
       dataDir,
-      sourceConversationId,
+      resolvedSourceConvId,
       {
         handoffInterruptAtMs: 0,
         handoffInterruptInjectedAtMs: 0,

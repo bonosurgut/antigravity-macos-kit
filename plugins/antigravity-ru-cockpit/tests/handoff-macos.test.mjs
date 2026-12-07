@@ -22,9 +22,11 @@ import {
   registerPendingHandoffChecked,
 } from '../src/handoffs/relay.mjs';
 import {
+  claimPendingHandoffForLaunch,
   getActivePendingHandoff,
   getSessionState,
   markPendingHandoffLaunchingByUi,
+  releasePendingHandoffLaunch,
   updateSessionState,
 } from '../src/state/sessions.mjs';
 
@@ -414,6 +416,58 @@ describe('Session Cockpit macOS Auto-Handoff', () => {
       );
       assert.deepEqual(snoozeOut, {});
       assert.equal(getSessionState(dataDir, convId2).effectiveThresholdPct, 80);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('atomic launch claim prevents duplicate new conversations when multiple panels race, and auto-detects sourceConversationId', () => {
+    const tmp = makeTempDir('cockpit-race-');
+    try {
+      const dataDir = path.join(tmp, 'data');
+      const projDir = path.join(tmp, 'ProjectX');
+      const handoffDir = path.join(projDir, 'plans', 'handoffs');
+      fs.mkdirSync(handoffDir, { recursive: true });
+      const handoffFile = path.join(handoffDir, 'HANDOFF_race-test_demo_2026-12-07.md');
+      fs.writeFileSync(handoffFile, makeSampleHandoffContent('Race test'), 'utf8');
+
+      // Исходная вкладка нажала Handoff Now (записан handoffInterruptAtMs)
+      const nowMs = Date.now();
+      updateSessionState(dataDir, 'conv-source-1', {
+        workspacePath: projDir,
+        handoffInterruptAtMs: nowMs,
+      });
+
+      // MCP-вызов пришёл без sourceConversationId — должен сам определить conv-source-1 и погасить прерывание
+      const reg = registerPendingHandoffChecked(dataDir, {
+        handoffPath: handoffFile,
+        projectRoot: projDir,
+      });
+      assert.equal(reg.ok, true);
+      assert.equal(reg.item.sourceConversationId, 'conv-source-1');
+      assert.equal(getSessionState(dataDir, 'conv-source-1').handoffInterruptAtMs, 0);
+
+      // Две панели Cockpit одновременно пытаются запустить новую сессию: выигрывает ровно одна
+      const claim1 = claimPendingHandoffForLaunch(dataDir, { handoffId: reg.item.id, nowMs });
+      const claim2 = claimPendingHandoffForLaunch(dataDir, { handoffId: reg.item.id, nowMs: nowMs + 50 });
+      const claimByPath = claimPendingHandoffForLaunch(dataDir, { handoffPath: handoffFile, nowMs: nowMs + 100 });
+      assert.equal(claim1.claimed, true);
+      assert.equal(claim2.claimed, false);
+      assert.equal(claim2.reason, 'already_launching');
+      assert.equal(claimByPath.claimed, false);
+      assert.equal(claimByPath.reason, 'already_launching');
+
+      // При сбое запуска release освобождает блокировку для повтора
+      releasePendingHandoffLaunch(dataDir, reg.item.id);
+      const claimRetry = claimPendingHandoffForLaunch(dataDir, { handoffId: reg.item.id, nowMs: nowMs + 200 });
+      assert.equal(claimRetry.claimed, true);
+
+      // После успешного создания чата повторный захват навсегда запрещён
+      markPendingHandoffLaunchingByUi(dataDir, reg.item.id, 'conv-created-99');
+      const claimAfterDone = claimPendingHandoffForLaunch(dataDir, { handoffId: reg.item.id, nowMs: nowMs + 999_999 });
+      assert.equal(claimAfterDone.claimed, false);
+      assert.equal(claimAfterDone.reason, 'already_consumed');
+      assert.equal(claimAfterDone.item?.launchedConversationId, 'conv-created-99');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

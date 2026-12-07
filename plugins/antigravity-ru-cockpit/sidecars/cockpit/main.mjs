@@ -19,10 +19,13 @@ import { createQuotasProvider } from '../../src/ls/quotas.mjs';
 import { resolveAppDataDir, resolveDataDir } from '../../src/state/atomic-json.mjs';
 import { copyTextToClipboard } from '../../src/state/clipboard.mjs';
 import {
+  claimPendingHandoffForLaunch,
   getActivePendingHandoff,
   getSessionState,
+  HANDOFF_LAUNCH_LOCK_MS,
   isHandoffInterruptActive,
   markPendingHandoffLaunchingByUi,
+  releasePendingHandoffLaunch,
   updateSessionState,
 } from '../../src/state/sessions.mjs';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../../src/state/settings.mjs';
@@ -35,6 +38,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const SOURCE_TAB_PRIORITY_MS = 15_000;
+const activeLaunchKeys = new Set();
 
 /**
  * Запускает новую беседу через agentapi с указанной моделью (по умолчанию gemini-4-neon-high),
@@ -113,8 +117,8 @@ sidecar.api('/api/snapshot', async (data = {}) => {
     forceRefresh: Boolean(data.forceRefreshQuotas),
   });
 
-  // Проверяем очередь эстафет (первые 15 сек отдаём запуск только исходной вкладке)
-  const activePending = getActivePendingHandoff(dataDir, workspacePath);
+  // Проверяем очередь эстафет (только при известной папке проекта; первые 15 сек — только исходной вкладке)
+  const activePending = workspacePath ? getActivePendingHandoff(dataDir, workspacePath) : null;
   let readyToLaunchNewSession = false;
   let pendingHandoff = null;
   if (activePending && !activePending.consumed) {
@@ -123,7 +127,7 @@ sidecar.api('/api/snapshot', async (data = {}) => {
       Number(activePending.launchingByUiAtMs || 0) > 0
         ? nowMs - Number(activePending.launchingByUiAtMs)
         : Infinity;
-    const isAlreadyLaunching = launchingAge >= -5000 && launchingAge < 20_000;
+    const isAlreadyLaunching = launchingAge >= -5000 && launchingAge < HANDOFF_LAUNCH_LOCK_MS;
     const createdAge = nowMs - Number(activePending.createdAtEpochMs || 0);
     const belongsToThisTab =
       !activePending.sourceConversationId || activePending.sourceConversationId === targetId;
@@ -192,55 +196,92 @@ sidecar.api('/api/handoff/mark-launching', async (data = {}) => {
 sidecar.api('/api/handoff/start-conversation', async (data = {}) => {
   const settings = loadSettings(dataDir);
   const model = String(data.model || settings.newSessionModel || DEFAULT_SETTINGS.newSessionModel).trim();
+  const handoffId = String(data.handoffId || '').trim();
   const handoffPath = String(data.handoffPath || '').trim();
 
-  let title = String(data.title || '').trim();
-  let chainTag = String(data.chainTag || '').trim();
-  let seq = Math.max(1, Number(data.seq) || 1);
-
-  if (handoffPath) {
-    const info = readHandoffText(handoffPath, 4096);
-    if (info.ok) {
-      if (!title) title = info.title || '';
-      if (!chainTag) chainTag = info.chainTag || '';
-      if (!data.seq && info.seq) seq = info.seq;
-    } else if (!title) {
-      title = parseHandoffHeader('', path.basename(handoffPath)).title || '';
+  // Атомарный захват эстафеты на сервере: даже если 2+ панели Cockpit пришлют запрос
+  // в одну миллисекунду, новую сессию создаст ровно один победитель.
+  let claimedHandoffId = '';
+  if (handoffId || handoffPath) {
+    const claim = claimPendingHandoffForLaunch(dataDir, { handoffId, handoffPath });
+    if (!claim.claimed && claim.reason !== 'not_found') {
+      return {
+        ok: true,
+        alreadyHandled: true,
+        reason: claim.reason,
+        conversationId: claim.item?.launchedConversationId || '',
+      };
+    }
+    if (claim.claimed && claim.item?.id) {
+      claimedHandoffId = claim.item.id;
     }
   }
 
-  const message =
-    String(data.message || '').trim() ||
-    (handoffPath ? buildHandoffRestorePrompt(handoffPath, { chainTag, seq }) : '');
-
-  if (!message) {
-    return { ok: false, error: 'Empty start message for new session.' };
+  const dedupeKey = claimedHandoffId || handoffId || handoffPath;
+  if (dedupeKey && activeLaunchKeys.has(dedupeKey)) {
+    return { ok: true, alreadyHandled: true, reason: 'in_flight', conversationId: '' };
   }
+  if (dedupeKey) activeLaunchKeys.add(dedupeKey);
 
-  const resolvedProjectId = await resolveTargetProjectId({
-    explicitProjectId: data.projectId ? String(data.projectId) : '',
-    sourceConversationId: data.sourceConversationId ? String(data.sourceConversationId) : '',
-    workspaceUris: Array.isArray(data.workspaceUris) ? data.workspaceUris : [],
-    workspacePath: data.workspacePath ? String(data.workspacePath) : '',
-    handoffPath,
-    getConversationMetadata: (cid) => sidecar.getConversationMetadata(cid),
-    env: process.env,
-  });
+  try {
+    let title = String(data.title || '').trim();
+    let chainTag = String(data.chainTag || '').trim();
+    let seq = Math.max(1, Number(data.seq) || 1);
 
-  const started = invokeNewConversation(sidecar, message, {
-    model,
-    projectId: resolvedProjectId,
-    title,
-  });
-  const newConvId = extractNewConversationId(started);
+    if (handoffPath) {
+      const info = readHandoffText(handoffPath, 4096);
+      if (info.ok) {
+        if (!title) title = info.title || '';
+        if (!chainTag) chainTag = info.chainTag || '';
+        if (!data.seq && info.seq) seq = info.seq;
+      } else if (!title) {
+        title = parseHandoffHeader('', path.basename(handoffPath)).title || '';
+      }
+    }
 
-  return {
-    ok: true,
-    conversationId: newConvId,
-    projectId: resolvedProjectId,
-    model,
-    title,
-  };
+    const message =
+      String(data.message || '').trim() ||
+      (handoffPath ? buildHandoffRestorePrompt(handoffPath, { chainTag, seq }) : '');
+
+    if (!message) {
+      if (claimedHandoffId) releasePendingHandoffLaunch(dataDir, claimedHandoffId);
+      return { ok: false, error: 'Empty start message for new session.' };
+    }
+
+    const resolvedProjectId = await resolveTargetProjectId({
+      explicitProjectId: data.projectId ? String(data.projectId) : '',
+      sourceConversationId: data.sourceConversationId ? String(data.sourceConversationId) : '',
+      workspaceUris: Array.isArray(data.workspaceUris) ? data.workspaceUris : [],
+      workspacePath: data.workspacePath ? String(data.workspacePath) : '',
+      handoffPath,
+      getConversationMetadata: (cid) => sidecar.getConversationMetadata(cid),
+      env: process.env,
+    });
+
+    const started = invokeNewConversation(sidecar, message, {
+      model,
+      projectId: resolvedProjectId,
+      title,
+    });
+    const newConvId = extractNewConversationId(started);
+
+    if (claimedHandoffId) {
+      markPendingHandoffLaunchingByUi(dataDir, claimedHandoffId, newConvId || 'launched');
+    }
+
+    return {
+      ok: true,
+      conversationId: newConvId,
+      projectId: resolvedProjectId,
+      model,
+      title,
+    };
+  } catch (err) {
+    if (claimedHandoffId) releasePendingHandoffLaunch(dataDir, claimedHandoffId);
+    throw err;
+  } finally {
+    if (dedupeKey) activeLaunchKeys.delete(dedupeKey);
+  }
 });
 
 sidecar.api('/api/settings', async (data = {}) => {
