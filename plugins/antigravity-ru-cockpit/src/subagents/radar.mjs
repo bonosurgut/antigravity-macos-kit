@@ -64,7 +64,9 @@ export function buildSubagentsRadar({
       ctxUsedPct: metrics.ctxUsedPct,
       memoryLevel: metrics.memoryLevel,
       spentTokensStr: metrics.spentTokensStr,
+      burnRatePerMin: metrics.burnRatePerMin,
       burnRateStr: metrics.burnRateStr,
+      highBurnRate: Boolean(statusInfo.highBurnRate),
       lastActivityMs: Number(node.entry?.lastMtimeMs || node.entry?.lastStepAtMs || node.spawnedAtMs || 0),
     });
   }

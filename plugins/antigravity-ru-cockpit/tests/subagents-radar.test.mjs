@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { BURN_RATE_ALERT_THRESHOLD_PER_MIN, calculateSubagentMetrics } from '../src/subagents/metrics.mjs';
 import { parseModelAndEffort } from '../src/subagents/models.mjs';
 import { buildSubagentsRadar } from '../src/subagents/radar.mjs';
+import { computeSubagentStatus } from '../src/subagents/status.mjs';
 import { TranscriptReader } from '../src/telemetry/reader.mjs';
 
 function makeTempDir(prefix) {
@@ -156,5 +158,57 @@ describe('Subagents Radar (models, active/done grouping, statuses)', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('keeps running status on high burn rate instead of marking subagent as error', () => {
+    const nowMs = Date.now();
+
+    // 1. Обычный быстрый старт (~86k токенов/мин, ниже порога 150k/мин): просто running без highBurnRate
+    const normalBurstEntry = {
+      lastStatus: 'DONE',
+      lastMtimeMs: nowMs - 2_000,
+      totalStepsCount: 12,
+      lastPlannerToolCallsCount: 1,
+      toolResponsesSinceLastPlanner: 1,
+      consecutiveToolErrors: 0,
+      plannerSteps: [
+        { createdAtMs: nowMs - 60_000, inputTokens: 130_000, outputTokens: 1_000, cacheReadTokens: 200_000 },
+        { createdAtMs: nowMs - 10_000, inputTokens: 125_000, outputTokens: 2_000, cacheReadTokens: 220_000 },
+      ],
+    };
+    const normalMetrics = calculateSubagentMetrics(normalBurstEntry, { nowMs });
+    assert.equal(normalMetrics.highBurnRate, false);
+    const normalStatus = computeSubagentStatus({ source: 'subagent' }, { nowMs, entry: normalBurstEntry, metrics: normalMetrics });
+    assert.equal(normalStatus.status, 'running');
+    assert.equal(normalStatus.highBurnRate, false);
+
+    // 2. Экстремальный расход (>= 150k токенов/мин): всё равно running + флаг highBurnRate, НЕ error
+    const highBurnEntry = {
+      ...normalBurstEntry,
+      plannerSteps: [
+        { createdAtMs: nowMs - 60_000, inputTokens: 250_000, outputTokens: 5_000, cacheReadTokens: 100_000 },
+        { createdAtMs: nowMs - 10_000, inputTokens: 250_000, outputTokens: 5_000, cacheReadTokens: 100_000 },
+      ],
+    };
+    const highMetrics = calculateSubagentMetrics(highBurnEntry, { nowMs });
+    assert.ok(highMetrics.burnRatePerMin >= BURN_RATE_ALERT_THRESHOLD_PER_MIN);
+    assert.equal(highMetrics.highBurnRate, true);
+    const highStatus = computeSubagentStatus({ source: 'subagent' }, { nowMs, entry: highBurnEntry, metrics: highMetrics });
+    assert.equal(highStatus.status, 'running');
+    assert.equal(highStatus.highBurnRate, true);
+
+    // 3. Реальные ошибки (lastStatus === ERROR или 3 ошибки инструментов подряд) всё ещё дают status === 'error'
+    const errStepEntry = { ...normalBurstEntry, lastStatus: 'ERROR' };
+    const errStepStatus = computeSubagentStatus({ source: 'subagent' }, { nowMs, entry: errStepEntry, metrics: normalMetrics });
+    assert.equal(errStepStatus.status, 'error');
+    assert.equal(errStepStatus.activityHint, 'Error');
+    assert.equal(errStepStatus.highBurnRate, false);
+
+    const errStreakEntry = { ...normalBurstEntry, consecutiveToolErrors: 3 };
+    const errStreakMetrics = calculateSubagentMetrics(errStreakEntry, { nowMs });
+    const errStreakStatus = computeSubagentStatus({ source: 'subagent' }, { nowMs, entry: errStreakEntry, metrics: errStreakMetrics });
+    assert.equal(errStreakStatus.status, 'error');
+    assert.equal(errStreakStatus.activityHint, '3 consecutive errors');
+    assert.equal(errStreakStatus.highBurnRate, false);
   });
 });

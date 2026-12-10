@@ -704,6 +704,7 @@
     }
 
     .sub-row.st-running { border-color: var(--sig-success); }
+    .sub-row.st-running.is-high-burn { border-color: var(--sig-warning); background: var(--bg-warning-soft); }
     .sub-row.st-error { border-color: var(--sig-danger); background: var(--bg-danger-soft); }
 
     .sub-row-main {
@@ -756,6 +757,13 @@
     .sub-row-status.st-running { color: var(--sig-success); }
     .sub-row-status.st-waiting { color: var(--sig-warning); }
     .sub-row-status.st-error { color: var(--sig-danger); }
+
+    .sub-row-burn {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--sig-warning);
+      white-space: nowrap;
+    }
 
     .sub-row-meta {
       font-size: 10.5px;
@@ -1431,12 +1439,17 @@
         html += visibleItems
           .map(function (it) {
             var stCls = 'st-' + escapeHtml(it.status || 'waiting');
+            var isHighBurn = Boolean(it.highBurnRate && it.status === 'running');
+            var rowCls = 'sub-row ' + stCls + (isHighBurn ? ' is-high-burn' : '');
             var prefix = it.depth > 1 ? '&#8627; ' : '';
             var modelStr = it.displayModel || it.modelLabel || 'Unknown';
             var metaRight = (it.spentTokensStr && it.spentTokensStr !== '0' ? it.spentTokensStr + ' · ' : '') + (it.ctxLeftStr ? it.ctxLeftStr + ' left' : '');
             var statusRight = it.activityHint || it.statusLabel || it.status;
+            var burnBadge = isHighBurn
+              ? '<span class="sub-row-burn">High burn' + (it.burnRateStr ? ' · ' + escapeHtml(it.burnRateStr) : '') + '</span>'
+              : '';
             return (
-              '<button type="button" class="sub-row ' + stCls + '" data-sub-id="' + escapeHtml(it.id) + '" title="Click to open subagent conversation">' +
+              '<button type="button" class="' + rowCls + '" data-sub-id="' + escapeHtml(it.id) + '" title="Click to open subagent conversation">' +
                 '<div class="sub-row-main">' +
                   '<div class="sub-row-title">' +
                     '<span class="sub-dot ' + stCls + '"></span>' +
@@ -1446,6 +1459,7 @@
                 '</div>' +
                 '<div class="sub-row-right tabular">' +
                   '<span class="sub-row-status ' + stCls + '">' + escapeHtml(statusRight) + '</span>' +
+                  burnBadge +
                   (metaRight ? '<span class="sub-row-meta">' + escapeHtml(metaRight) + '</span>' : '') +
                 '</div>' +
               '</button>'

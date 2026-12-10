@@ -4,7 +4,7 @@ import {
   formatTokensCompact,
 } from '../telemetry/context.mjs';
 
-export const BURN_RATE_ALERT_THRESHOLD_PER_MIN = 50_000;
+export const BURN_RATE_ALERT_THRESHOLD_PER_MIN = 150_000;
 export const CONSECUTIVE_ERRORS_ALERT_THRESHOLD = 3;
 
 export function calculateSubagentMetrics(sessionEntry, options = {}) {
@@ -61,6 +61,7 @@ export function calculateSubagentMetrics(sessionEntry, options = {}) {
     consecutiveToolErrors,
     drainByErrors,
     drainByBurnRate,
+    highBurnRate: drainByBurnRate,
     drainAlert,
   };
 }

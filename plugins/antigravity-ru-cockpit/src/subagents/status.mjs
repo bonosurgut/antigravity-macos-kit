@@ -33,15 +33,17 @@ export function computeSubagentStatus(node, options = {}) {
   const lastStatus = String(entry?.lastStatus || '').toUpperCase();
   const consecutiveToolErrors =
     Number(metrics?.consecutiveToolErrors ?? entry?.consecutiveToolErrors ?? 0) || 0;
-  const drainAlert = Boolean(metrics?.drainAlert || consecutiveToolErrors >= 3);
+  const hasToolErrorStreak = Boolean(metrics?.drainByErrors) || consecutiveToolErrors >= 3;
+  const highBurnRate = Boolean(metrics?.highBurnRate ?? metrics?.drainByBurnRate);
 
-  // 1. Error
-  if (lastStatus === 'ERROR' || drainAlert) {
+  // 1. Error (только реальная ошибка шага или серия ошибок инструментов, не расход токенов)
+  if (lastStatus === 'ERROR' || hasToolErrorStreak) {
     return {
       status: 'error',
       ...STATUS_META.error,
       phase: 'error',
-      activityHint: consecutiveToolErrors >= 3 ? `${consecutiveToolErrors} consecutive errors` : 'Error or high burn rate',
+      highBurnRate: false,
+      activityHint: consecutiveToolErrors >= 3 ? `${consecutiveToolErrors} consecutive errors` : 'Error',
     };
   }
 
@@ -69,6 +71,7 @@ export function computeSubagentStatus(node, options = {}) {
       status: 'done',
       ...STATUS_META.done,
       phase: 'done',
+      highBurnRate: false,
       activityHint: 'Completed',
     };
   }
@@ -92,6 +95,7 @@ export function computeSubagentStatus(node, options = {}) {
         status: 'running',
         ...STATUS_META.running,
         phase: 'starting',
+        highBurnRate,
         activityHint: 'Starting...',
       };
     }
@@ -101,6 +105,7 @@ export function computeSubagentStatus(node, options = {}) {
       status: 'running',
       ...STATUS_META.running,
       phase: hasPendingToolCalls ? 'tool' : 'thinking',
+      highBurnRate,
       activityHint: dur ? `${base} · ${dur}` : base,
     };
   }
@@ -110,6 +115,7 @@ export function computeSubagentStatus(node, options = {}) {
     status: 'waiting',
     ...STATUS_META.waiting,
     phase: 'waiting_idle',
+    highBurnRate: false,
     activityHint: isSwarmNode ? 'Idle on swarm board' : 'Waiting for input',
   };
 }
